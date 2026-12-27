@@ -3,12 +3,13 @@
  *
  * Скрипт привʼязаний до Google Таблиці з двома аркушами:
  *   «Заявки»       — хто лишив контакти й хто хоче деталі про курс;
- *   «Налаштування» — дата завершення, посилання на урок, курси.
+ *   «Налаштування» — дата завершення, курси, уроки на вибір.
  *
  * Точка входу — doPost. Сторінка надсилає JSON з полем action:
- *   info     — чи сторінка ще відкрита (з токеном — ще й урок і курс цієї людини);
+ *   info     — чи сторінка ще відкрита (з токеном — ще й подарунки цієї людини);
  *   lead     — форма (name, email, phone, goal, prediction, source, consent, hp);
- *   interest — натискання «Розкажіть мені про курс» (token, course).
+ *   interest — натискання «Розкажіть мені про курс» (token, course);
+ *   choose   — вибір уроку (token, lesson — назва уроку). Вибір остаточний.
  *
  * Для запуску вручну (обрати у списку зверху → Run):
  *   setup() — створює аркуші, заголовки та заповнює «Налаштування».
@@ -26,16 +27,16 @@ var HEADER_COLOR = '#ffe88a';
 var LEAD_HEADERS = [
   '№', 'Дата і час', 'Імʼя', 'Email', 'Телефон', 'Телефон (нормалізований)',
   'Що хоче прокачати', 'Запропонований курс', 'Передбачення', 'Звідки',
-  'Хоче деталі', 'Час натискання', 'Знижка на курс', 'Токен'
+  'Хоче деталі', 'Час натискання', 'Знижка на курс', 'Токен', 'Вибраний урок'
 ];
 // Номери колонок (з нуля) на аркуші «Заявки».
 var COL = {
   NUM: 0, DATE: 1, NAME: 2, EMAIL: 3, PHONE: 4, PHONE_NORM: 5,
   GOAL: 6, COURSE: 7, PREDICTION: 8, SOURCE: 9,
-  WANTS: 10, WANTS_AT: 11, WANTS_COURSE: 12, TOKEN: 13
+  WANTS: 10, WANTS_AT: 11, WANTS_COURSE: 12, TOKEN: 13, LESSON: 14
 };
 // Формати комірок нового рядка: '@' — простий текст, щоб «+380…» не перетворився на число.
-var ROW_FORMATS = ['0', DATE_FORMAT, '@', '@', '@', '@', '@', '@', '@', '@', '@', DATE_FORMAT, '@', '@'];
+var ROW_FORMATS = ['0', DATE_FORMAT, '@', '@', '@', '@', '@', '@', '@', '@', '@', DATE_FORMAT, '@', '@', '@'];
 
 // Відповідь у формі. Її ID збігається з ID курсу на аркуші «Налаштування».
 var GOALS = {
@@ -55,6 +56,17 @@ var DEFAULT_COURSES = [
 var PARAMS_FIRST_COL = 7; // G
 var PARAM_HEADERS = ['Параметр', 'Значення', 'Пояснення'];
 
+// Уроки на вибір — у колонках K–M. Порядок рядків = порядок кнопок на сторінці.
+var LESSONS_FIRST_COL = 11; // K
+var LESSON_HEADERS = ['Назва уроку', 'Тривалість', 'Посилання на урок'];
+var DEFAULT_LESSONS = [
+  ['Помилки в опитуваннях', '11 хв', 'https://youtu.be/bAF6vCbPd6g'],
+  ['Як створити культуру навчання', '20 хв', 'https://youtu.be/e9yzMc4lawA'],
+  ['Чи вам по дорозі з власником бізнесу', '9 хв', 'https://youtu.be/V9W2a_qpfiI'],
+  ['Приведи друга: як отримати більше кандидатів', '9 хв', 'https://youtu.be/ptojvQC9m_4'],
+  ['Переговори з наймаючими менеджерами', '8 хв', 'https://youtu.be/x2rGahAROaw']
+];
+
 var EMAIL_RE = /^[\p{L}\p{N}_][^\s@]*@[^\s@]+\.[^\s@.]{2,}$/u;
 var TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 var LOCK_WAIT_MS = 15000; // менше, ніж чекає сторінка (20 с)
@@ -69,6 +81,7 @@ function doPost(e) {
     if (data && data.action === 'info') result = info_(data);
     else if (data && data.action === 'lead') result = lead_(data);
     else if (data && data.action === 'interest') result = interest_(data);
+    else if (data && data.action === 'choose') result = choose_(data);
     else result = { status: 'invalid' };
   } catch (err) {
     console.error(err && err.stack ? err.stack : err);
@@ -108,9 +121,12 @@ function info_(d) {
   var result = { status: 'open' };
   var token = String(d.token || '').trim();
   if (token) {
-    // Людина вже лишала контакти в цьому браузері: віддаємо урок без форми.
-    var found = TOKEN_RE.test(token) ? findByToken_(readLeads_(getLeadsSheet_(ss)), token) : null;
-    result.lead = found ? gift_(settings, courseOfRow_(found.values, settings), found.values) : null;
+    // Людина вже лишала контакти в цьому браузері: віддаємо подарунки без форми.
+    var sheet = getLeadsSheet_(ss);
+    var found = TOKEN_RE.test(token) ? findByToken_(readLeads_(sheet), token) : null;
+    result.lead = found
+      ? gift_(settings, courseOfRow_(found.values, settings), found.values, chosenLesson_(sheet, found, settings))
+      : null;
   }
   return result;
 }
@@ -131,7 +147,7 @@ function lead_(d) {
 
   // Пастка для ботів: відповідаємо як зазвичай, але нічого не записуємо.
   if (String(d.hp || '').trim() !== '') {
-    return withStatus_('new', Utilities.getUuid(), gift_(settings, course, null));
+    return withStatus_('new', Utilities.getUuid(), gift_(settings, course, null, null));
   }
 
   var lock = LockService.getScriptLock();
@@ -147,7 +163,8 @@ function lead_(d) {
         .setNumberFormats([['@', '@']])
         .setValues([[GOALS[form.goal], course.title]]);
       SpreadsheetApp.flush();
-      return withStatus_('existing', String(existing.values[COL.TOKEN]), gift_(settings, course, existing.values));
+      return withStatus_('existing', String(existing.values[COL.TOKEN]),
+        gift_(settings, course, existing.values, chosenLesson_(sheet, existing, settings)));
     }
 
     var token = Utilities.getUuid();
@@ -166,23 +183,28 @@ function lead_(d) {
     row[COL.WANTS_AT] = '';
     row[COL.WANTS_COURSE] = '';
     row[COL.TOKEN] = token;
+    row[COL.LESSON] = '';
 
     sheet.getRange(sheet.getLastRow() + 1, 1, 1, row.length)
       .setNumberFormats([ROW_FORMATS])
       .setValues([row]);
     SpreadsheetApp.flush();
 
-    return withStatus_('new', token, gift_(settings, course, row));
+    return withStatus_('new', token, gift_(settings, course, row, null));
   } finally {
     lock.releaseLock();
   }
 }
 
-/** Урок, курс під запит, усі курси та ті, про які людина вже попросила розповісти. */
-function gift_(settings, course, values) {
+/**
+ * Курс під запит, усі курси та ті, про які людина вже попросила розповісти.
+ * Уроки: lesson — уже вибраний (з посиланням) або null; lessons — що можна вибрати (без посилань).
+ */
+function gift_(settings, course, values, lesson) {
   var wanted = values ? String(values[COL.WANTS_COURSE] || '').split(', ') : [];
   return {
-    lesson: settings.lessonUrl,
+    lesson: lesson,
+    lessons: settings.lessons.map(function (l) { return { title: l.title, duration: l.duration }; }),
     course: course,
     courses: settings.courses,
     interested: settings.courses.filter(function (c) { return wanted.indexOf(c.title) >= 0; })
@@ -276,6 +298,55 @@ function interest_(d) {
 }
 
 
+/* ================================= choose ================================= */
+
+/** Записує вибраний урок. Якщо людина вже вибирала, повертає той самий урок і нічого не змінює. */
+function choose_(d) {
+  var token = String(d.token || '').trim();
+  if (!TOKEN_RE.test(token)) return { status: 'not_found' };
+
+  var ss = SpreadsheetApp.getActive();
+  var settings = readSettings_(ss);
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(LOCK_WAIT_MS)) return { status: 'error' };
+  try {
+    var sheet = getLeadsSheet_(ss);
+    var found = findByToken_(readLeads_(sheet), token);
+    if (!found) return { status: 'not_found' };
+
+    var lesson = chosenLesson_(sheet, found, settings);
+    if (!lesson) {
+      lesson = findLesson_(settings, 'title', String(d.lesson || '').trim());
+      if (!lesson) return { status: 'invalid' };
+      // Назва з посиланням усередині: вибір збережеться, навіть якщо урок потім перейменують.
+      sheet.getRange(found.row, COL.LESSON + 1)
+        .setNumberFormat('@')
+        .setRichTextValue(SpreadsheetApp.newRichTextValue().setText(lesson.title).setLinkUrl(lesson.url).build());
+      SpreadsheetApp.flush();
+    }
+    return { status: 'ok', lesson: lesson };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function findLesson_(settings, key, value) {
+  return settings.lessons.filter(function (l) { return l[key] === value; })[0] || null;
+}
+
+/** Урок, який людина вже вибрала, або null. */
+function chosenLesson_(sheet, found, settings) {
+  var title = String(found.values[COL.LESSON] || '').trim();
+  if (!title) return null;
+  var lesson = findLesson_(settings, 'title', title);
+  if (lesson) return lesson;
+  // Урок перейменували або прибрали з «Налаштувань»: шукаємо за посиланням із комірки.
+  var rich = sheet.getRange(found.row, COL.LESSON + 1).getRichTextValue();
+  var url = rich ? String(rich.getLinkUrl() || '') : '';
+  return url ? findLesson_(settings, 'url', url) || { title: title, duration: '', url: url } : null;
+}
+
+
 /* ============================ Робота з таблицею ============================ */
 
 function getLeadsSheet_(ss) {
@@ -353,11 +424,18 @@ function readSettings_(ss) {
     if (key) params[key] = r[1];
   });
 
+  // Назви й тривалість беремо так, як їх видно в комірці.
+  var lessons = sheet.getRange(2, LESSONS_FIRST_COL, last - 1, LESSON_HEADERS.length).getDisplayValues()
+    .map(function (r) {
+      return { title: String(r[0]).trim(), duration: String(r[1]).trim(), url: String(r[2]).trim() };
+    })
+    .filter(function (l) { return l.title && l.url; });
+
   return {
     courses: courses,
     byId: byId,
-    endDate: toDate_(params.end_date),
-    lessonUrl: String(params.lesson_url || '').trim()
+    lessons: lessons,
+    endDate: toDate_(params.end_date)
   };
 }
 
@@ -401,7 +479,7 @@ function setup() {
   p.getRange(1, 1, 1, LEAD_HEADERS.length).setValues([LEAD_HEADERS])
     .setFontWeight('bold').setBackground(HEADER_COLOR).setWrap(true).setVerticalAlignment('middle');
   p.setFrozenRows(1);
-  [50, 150, 140, 220, 150, 150, 190, 270, 380, 100, 80, 150, 270, 290]
+  [50, 150, 140, 220, 150, 150, 190, 270, 380, 100, 80, 150, 270, 290, 330]
     .forEach(function (w, i) { p.setColumnWidth(i + 1, w); });
 
   // Аркуш «Налаштування»
@@ -414,17 +492,23 @@ function setup() {
   s.getRange(1, PARAMS_FIRST_COL, 1, PARAM_HEADERS.length).setValues([PARAM_HEADERS]);
   if (String(s.getRange(2, PARAMS_FIRST_COL).getValue()).trim() === '') {
     var endDate = Utilities.parseDate('10.01.2027 23:59', TZ, 'dd.MM.yyyy HH:mm');
-    s.getRange(2, PARAMS_FIRST_COL, 2, PARAM_HEADERS.length).setValues([
-      ['end_date', endDate, 'Після цієї дати й часу (Київ) сторінка показує «Горішки закінчились». Час вказуйте обовʼязково'],
-      ['lesson_url', 'https://youtu.be/ptojvQC9m_4', 'Посилання на урок на YouTube']
+    s.getRange(2, PARAMS_FIRST_COL, 1, PARAM_HEADERS.length).setValues([
+      ['end_date', endDate, 'Після цієї дати й часу (Київ) сторінка показує «Горішки закінчились». Час вказуйте обовʼязково']
     ]);
   }
   s.getRange(2, PARAMS_FIRST_COL + 1).setNumberFormat('dd.MM.yyyy HH:mm');
 
-  [s.getRange(1, 1, 1, COURSE_HEADERS.length), s.getRange(1, PARAMS_FIRST_COL, 1, PARAM_HEADERS.length)]
+  s.getRange(1, LESSONS_FIRST_COL, 1, LESSON_HEADERS.length).setValues([LESSON_HEADERS]);
+  if (String(s.getRange(2, LESSONS_FIRST_COL).getValue()).trim() === '') {
+    s.getRange(2, LESSONS_FIRST_COL, DEFAULT_LESSONS.length, LESSON_HEADERS.length)
+      .setNumberFormat('@').setValues(DEFAULT_LESSONS);
+  }
+
+  [s.getRange(1, 1, 1, COURSE_HEADERS.length), s.getRange(1, PARAMS_FIRST_COL, 1, PARAM_HEADERS.length),
+    s.getRange(1, LESSONS_FIRST_COL, 1, LESSON_HEADERS.length)]
     .forEach(function (r) { r.setFontWeight('bold').setBackground(HEADER_COLOR); });
   s.setFrozenRows(1);
-  [100, 190, 300, 220, 30, 30, 110, 260, 560].forEach(function (w, i) { s.setColumnWidth(i + 1, w); });
+  [100, 190, 300, 220, 30, 30, 110, 260, 560, 30, 330, 100, 250].forEach(function (w, i) { s.setColumnWidth(i + 1, w); });
 
   // Прибираємо порожній аркуш, який Google створює за замовчуванням.
   ss.getSheets().forEach(function (sh) {

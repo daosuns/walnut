@@ -27,7 +27,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
-  <link rel="stylesheet" href="style.css?v=1">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body data-view="nuts">
 
@@ -137,6 +137,7 @@
       <!-- Форма: одразу під папірцем -->
       <form class="card" id="form" novalidate>
         <h2 data-t="formTitle"></h2>
+        <ol class="gifts" data-list="formGifts"></ol>
         <p class="form-sub" data-t="formSubtitle"></p>
 
         <div class="field">
@@ -193,6 +194,7 @@
       <!-- Для людини, яка вже лишала контакти в цьому браузері: форма не потрібна -->
       <div class="card" id="known" hidden>
         <h2 data-t="formTitle"></h2>
+        <ol class="gifts" data-list="formGifts"></ol>
         <button class="btn" type="button" id="giftBtn">
           <span class="spinner" aria-hidden="true"></span><span data-t="submit"></span>
         </button>
@@ -200,19 +202,27 @@
       </div>
     </section>
 
-    <!-- Екран 3: знижка на курс і урок -->
+    <!-- Екран 3: знижка на курс і урок на вибір -->
     <section class="screen" data-screen="gift">
-      <div class="card">
+      <div class="card course-card">
         <h2 id="courseTitle" tabindex="-1"></h2>
         <div id="courseMain"></div>
         <button class="btn-link" type="button" id="otherBtn" aria-expanded="false" aria-controls="courseOthers" data-t="otherCourses"></button>
         <div class="others" id="courseOthers" hidden></div>
       </div>
 
-      <div class="card">
+      <div class="card" id="lessonCard">
         <h2 id="lessonTitle" tabindex="-1"></h2>
-        <div class="video" id="video"></div>
-        <p class="video-link"><a id="youtubeLink" target="_blank" rel="noopener" data-t="youtubeLink"></a></p>
+        <!-- Поки урок не вибрано — кнопки, після вибору — відео -->
+        <div id="lessonPick">
+          <div class="lessons" id="lessons"></div>
+          <p class="form-error" id="lessonError" role="alert"></p>
+        </div>
+        <div id="lessonView" hidden>
+          <div class="video" id="video"></div>
+          <p class="video-link"><a id="youtubeLink" target="_blank" rel="noopener" data-t="youtubeLink"></a></p>
+          <div id="lessonDetails"></div>
+        </div>
       </div>
 
       <p class="card channel" data-link="channel"></p>
@@ -228,8 +238,8 @@
     </section>
   </main>
 
-  <script src="texts.js?v=1"></script>
-  <script src="config.js?v=1"></script>
-  <script src="app.js?v=1"></script>
+  <script src="texts.js?v=2"></script>
+  <script src="config.js?v=2"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>

@@ -2,7 +2,7 @@
  * «Горішок» — логіка сторінки.
  *
  * Передбачення обирає сторінка (texts.js → predictions).
- * Урок і курси приходять із сервера (Google Apps Script) лише після форми.
+ * Уроки й курси приходять із сервера (Google Apps Script) лише після форми.
  */
 (function () {
   'use strict';
@@ -29,7 +29,7 @@
   var submitBtn = $('submitBtn');
   var giftBtn = $('giftBtn');
 
-  var memory = load();       // { token, name, seen: [номери показаних передбачень] }
+  var memory = load();       // { token, seen: [номери показаних передбачень] }
   var prediction = '';       // текст передбачення, яке випало
   var visit = null;          // Promise відповіді info для людини, яка вже лишала контакти
 
@@ -41,16 +41,19 @@
     });
   }
 
-  /** Нерозривні пробіли: рядок не починається з «—» і не закінчується коротким словом. */
+  /** Нерозривні пробіли: рядок не починається з «—» і не закінчується коротким словом або числом. */
   function tidy(text) {
     return String(text || '').replace(/ —/g, '\u00a0—')
-      .replace(/(^|[\s«])([а-яіїєґ]{1,2}) (?=\S)/gi, '$1$2\u00a0');
+      .replace(/(^|[\s«])([а-яіїєґ]{1,2}|\d+) (?=\S)/gi, '$1$2\u00a0');
   }
 
   function applyTexts() {
     each(all('[data-t]'), function (el) {
       var text = T[el.getAttribute('data-t')];
       if (typeof text === 'string') el.textContent = tidy(text);
+    });
+    each(all('[data-list]'), function (list) {
+      (T[list.getAttribute('data-list')] || []).forEach(function (text) { list.appendChild(el('li', '', text)); });
     });
     each(all('[data-ph]'), function (el) {
       el.placeholder = T[el.getAttribute('data-ph')] || '';
@@ -85,7 +88,6 @@
     data = data && typeof data === 'object' ? data : {};
     return {
       token: typeof data.token === 'string' ? data.token : '',
-      name: typeof data.name === 'string' ? data.name : '',
       seen: Array.isArray(data.seen) ? data.seen : []
     };
   }
@@ -122,7 +124,7 @@
     });
   }
 
-  function hasGift(res) { return !!(res && res.lesson && res.course && res.course.title); }
+  function hasGift(res) { return !!(res && res.course && res.course.title && Array.isArray(res.lessons)); }
 
   /** Звідки прийшла людина: ?utm_source=tgbot | tgchannel | linkedin | facebook | email */
   function getSource() {
@@ -280,7 +282,7 @@
     });
   });
 
-  /** Чи відкрита ще сторінка; для людини з токеном — одразу її урок і курс. */
+  /** Чи відкрита ще сторінка; для людини з токеном — одразу її подарунки. */
   function askServer() {
     var request = api(memory.token ? { action: 'info', token: memory.token } : { action: 'info' }).then(function (res) {
       if (!res || (res.status !== 'open' && res.status !== 'closed')) throw new Error('info: ' + (res && res.status));
@@ -370,7 +372,6 @@
       setBusy(submitBtn, false);
       if (res && (res.status === 'new' || res.status === 'existing') && res.token && hasGift(res)) {
         memory.token = res.token;
-        memory.name = d.name;
         save();
         showGift(res);
       } else if (res && res.status === 'closed') {
@@ -387,7 +388,7 @@
     });
   });
 
-  /* ------------------------------------------------------- Урок і курси */
+  /* ------------------------------------------------------- Курси й урок */
 
   function youtubeId(url) {
     var m = /(?:youtu\.be\/|[?&]v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})/.exec(url);
@@ -396,12 +397,199 @@
 
   function safeUrl(url) { return /^https?:\/\//i.test(url || '') ? url : ''; }
 
-  function showGift(data) {
-    $('lessonTitle').textContent = memory.name
-      ? fill(T.lessonTitle, { name: memory.name })
-      : fill(T.lessonTitle, { name: '' }).replace(/,?\s+!/, '!');
+  var course = null; // курс, який зараз у верхньому блоці
+  var courses = [];  // усі курси з таблиці
+  var asked = [];    // ID курсів, про які людина вже попросила розповісти
+  var details = [];  // кнопки «Розкажіть мені про курс»: угорі та під відео
 
-    var id = youtubeId(data.lesson);
+  function showGift(data) {
+    courses = data.courses || [];
+    asked = (data.interested || []).slice();
+    details = [];
+    $('lessonDetails').textContent = '';
+    showCourse(data.course);
+
+    if (data.lesson) showLesson(data.lesson); else showLessonPick(data.lessons);
+
+    setView('gift', 'courseTitle');
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = tidy(text);
+    return node;
+  }
+
+  function spinner() {
+    var node = el('span', 'spinner');
+    node.setAttribute('aria-hidden', 'true');
+    return node;
+  }
+
+  function goTo(node, block) {
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: block });
+  }
+
+  /** Змінює сторінку так, щоб node лишився на тому самому місці екрана. */
+  function keepInPlace(node, change) {
+    var before = node.getBoundingClientRect().top;
+    change();
+    window.scrollBy(0, node.getBoundingClientRect().top - before);
+  }
+
+  /** Знижка на цей курс, а решта курсів — у списку «Подивіться інші». */
+  function showCourse(next) {
+    course = next;
+    $('courseTitle').textContent = tidy(fill(T.courseIntro, { course: course.title }));
+
+    var main = $('courseMain');
+    main.textContent = '';
+    main.appendChild(courseCard());
+
+    var others = $('courseOthers');
+    others.textContent = '';
+    courses.forEach(function (c) {
+      if (c.id === course.id) return;
+      var pick = el('button', 'other', '«' + c.title + '»');
+      pick.type = 'button';
+      pick.addEventListener('click', function () {
+        showCourse(c);
+        goTo($('courseTitle'), 'center');
+      });
+      others.appendChild(pick);
+    });
+    others.hidden = true;
+    $('otherBtn').hidden = !others.childElementCount;
+    $('otherBtn').setAttribute('aria-expanded', 'false');
+    updateDetails();
+  }
+
+  $('otherBtn').addEventListener('click', function () {
+    var others = $('courseOthers');
+    others.hidden = !others.hidden;
+    this.setAttribute('aria-expanded', String(!others.hidden));
+  });
+
+  function courseCard() {
+    var card = el('div', 'course');
+    card.appendChild(el('p', 'course-price', T.priceNote));
+
+    // Замість попередньої верхньої кнопки (була для іншого курсу) — нова.
+    details = details.filter(function (d) { return d.place !== 'top'; });
+    var ask = detailsButton('top');
+    card.appendChild(ask.button);
+    card.appendChild(ask.done);
+    if (safeUrl(course.url)) {
+      var site = el('a', 'btn btn-line', T.siteButton);
+      site.href = course.url;
+      site.target = '_blank';
+      site.rel = 'noopener';
+      card.appendChild(site);
+    }
+    card.appendChild(ask.error);
+    return card;
+  }
+
+  /* «Розкажіть мені про курс»: дві кнопки, один стан на обидві. */
+
+  function detailsButton(place) {
+    var d = { place: place, button: el('button', 'btn'), done: el('p', 'course-done'), error: el('p', 'form-error') };
+    d.button.type = 'button';
+    d.button.appendChild(spinner());
+    d.button.appendChild(el('span', '', T.detailsButton));
+    if (place === 'top') d.done.setAttribute('role', 'status'); // щоб подяку не читало вголос двічі
+    d.error.setAttribute('role', 'alert');
+    d.button.addEventListener('click', function () { askDetails(d); });
+    details.push(d);
+    return d;
+  }
+
+  function updateDetails() {
+    var done = asked.indexOf(course.id) >= 0;
+    details.forEach(function (d) {
+      setBusy(d.button, false);
+      d.button.disabled = done;
+      d.button.classList.toggle('is-done', done);
+      d.done.textContent = done ? tidy(T.detailsDone) : '';
+      d.error.textContent = '';
+    });
+  }
+
+  function askDetails(pressed) {
+    var id = course.id;
+    keepInPlace(pressed.button, function () {
+      details.forEach(function (d) {
+        d.error.textContent = '';
+        setBusy(d.button, true);
+      });
+    });
+    api({ action: 'interest', token: memory.token, course: id }).then(function (res) {
+      if (!res || res.status !== 'ok') {
+        if (res && res.status === 'not_found') { memory.token = ''; save(); }
+        throw new Error('interest: ' + (res && res.status));
+      }
+      if (asked.indexOf(id) < 0) asked.push(id);
+      keepInPlace(pressed.button, updateDetails);
+    }).then(null, function (err) {
+      console.error(err);
+      if (course.id !== id) return; // поки чекали, людина вибрала інший курс
+      keepInPlace(pressed.button, updateDetails);
+      pressed.error.textContent = T.errorServer || '';
+    });
+  }
+
+  /* Урок на вибір */
+
+  function showLessonPick(lessons) {
+    $('lessonTitle').textContent = tidy(T.lessonPickTitle);
+    $('lessonError').textContent = '';
+    $('lessonPick').hidden = false;
+    $('lessonView').hidden = true;
+    $('lessonCard').hidden = !lessons.length;
+
+    var list = $('lessons');
+    list.textContent = '';
+    lessons.forEach(function (lesson) {
+      var button = el('button', 'other lesson');
+      button.type = 'button';
+      button.appendChild(el('span', 'lesson-name', lesson.title));
+      button.appendChild(spinner());
+      button.addEventListener('click', function () { chooseLesson(button, lesson.title); });
+      list.appendChild(button);
+    });
+  }
+
+  /** Спершу вибір записується в таблицю, потім відкривається відео. */
+  function chooseLesson(button, title) {
+    function busy(on) {
+      each($('lessons').children, function (b) { b.disabled = on; });
+      button.classList.toggle('is-busy', on);
+    }
+    $('lessonError').textContent = '';
+    busy(true);
+    api({ action: 'choose', token: memory.token, lesson: title }).then(function (res) {
+      if (!res || res.status !== 'ok' || !res.lesson) {
+        if (res && res.status === 'not_found') { memory.token = ''; save(); }
+        throw new Error('choose: ' + (res && res.status));
+      }
+      showLesson(res.lesson);
+      goTo($('lessonTitle'), 'start');
+    }).then(null, function (err) {
+      console.error(err);
+      busy(false);
+      $('lessonError').textContent = T.errorServer || '';
+    });
+  }
+
+  function showLesson(lesson) {
+    $('lessonTitle').textContent = tidy(fill(T.lessonTitle, { lesson: lesson.title }));
+    $('lessonCard').hidden = false;
+    $('lessonPick').hidden = true;
+    $('lessonView').hidden = false;
+
+    var id = youtubeId(lesson.url);
     var video = $('video');
     video.textContent = '';
     video.hidden = !id;
@@ -414,108 +602,11 @@
       frame.src = 'https://www.youtube.com/embed/' + id + '?rel=0&playsinline=1&hl=uk';
       video.appendChild(frame);
     }
-    $('youtubeLink').href = safeUrl(data.lesson);
+    $('youtubeLink').href = safeUrl(lesson.url);
 
-    courses = data.courses || [];
-    asked = (data.interested || []).slice();
-    showCourse(data.course);
-
-    setView('gift', 'courseTitle');
-  }
-
-  var courses = []; // усі курси з таблиці
-  var asked = [];   // ID курсів, про які людина вже попросила розповісти
-
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text) node.textContent = tidy(text);
-    return node;
-  }
-
-  /** Знижка на цей курс, а решта курсів — у списку «Подивіться інші». */
-  function showCourse(course) {
-    $('courseTitle').textContent = tidy(fill(T.courseIntro, { course: course.title }));
-
-    var main = $('courseMain');
-    main.textContent = '';
-    main.appendChild(courseCard(course));
-
-    var others = $('courseOthers');
-    others.textContent = '';
-    courses.forEach(function (c) {
-      if (c.id === course.id) return;
-      var pick = el('button', 'other', '«' + c.title + '»');
-      pick.type = 'button';
-      pick.addEventListener('click', function () {
-        showCourse(c);
-        $('courseTitle').focus({ preventScroll: true });
-        $('courseTitle').scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
-      });
-      others.appendChild(pick);
-    });
-    others.hidden = true;
-    $('otherBtn').hidden = !others.childElementCount;
-    $('otherBtn').setAttribute('aria-expanded', 'false');
-  }
-
-  $('otherBtn').addEventListener('click', function () {
-    var others = $('courseOthers');
-    others.hidden = !others.hidden;
-    this.setAttribute('aria-expanded', String(!others.hidden));
-  });
-
-  function courseCard(course) {
-    var card = el('div', 'course');
-    card.appendChild(el('p', 'course-price', T.priceNote));
-
-    var button = el('button', 'btn');
-    button.type = 'button';
-    var spinner = el('span', 'spinner');
-    spinner.setAttribute('aria-hidden', 'true');
-    button.appendChild(spinner);
-    button.appendChild(el('span', '', T.detailsButton));
-    var done = el('p', 'course-done');
-    done.setAttribute('role', 'status');
-    var error = el('p', 'form-error');
-    error.setAttribute('role', 'alert');
-
-    function markDone() {
-      button.disabled = true;
-      button.classList.add('is-done');
-      done.textContent = tidy(T.detailsDone);
-    }
-    if (asked.indexOf(course.id) >= 0) markDone();
-
-    button.addEventListener('click', function () {
-      error.textContent = '';
-      setBusy(button, true);
-      api({ action: 'interest', token: memory.token, course: course.id }).then(function (res) {
-        if (!res || res.status !== 'ok') {
-          if (res && res.status === 'not_found') { memory.token = ''; save(); }
-          throw new Error('interest: ' + (res && res.status));
-        }
-        setBusy(button, false);
-        if (asked.indexOf(course.id) < 0) asked.push(course.id);
-        markDone();
-      }).then(null, function (err) {
-        console.error(err);
-        setBusy(button, false);
-        error.textContent = T.errorServer || '';
-      });
-    });
-
-    card.appendChild(button);
-    card.appendChild(done);
-    if (safeUrl(course.url)) {
-      var site = el('a', 'btn btn-line', T.siteButton);
-      site.href = course.url;
-      site.target = '_blank';
-      site.rel = 'noopener';
-      card.appendChild(site);
-    }
-    card.appendChild(error);
-    return card;
+    var ask = detailsButton('lesson');
+    [ask.button, ask.done, ask.error].forEach(function (node) { $('lessonDetails').appendChild(node); });
+    updateDetails();
   }
 
   /* --------------------------------------------------------------- Сніг */

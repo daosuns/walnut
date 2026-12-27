@@ -316,6 +316,9 @@ body[data-view="prediction"] .screen[data-screen="prediction"] { animation: none
 }
 .card h2 { margin-bottom: 18px; font-size: clamp(1.15rem, 5vw, 1.4rem); font-weight: 800; letter-spacing: -.01em; overflow-wrap: break-word; }
 .card h2:has(+ .form-sub) { margin-bottom: 8px; }
+.card h2:has(+ .gifts) { margin-bottom: 8px; }
+.gifts { margin: 0 0 14px; padding-left: 1.35em; font-size: clamp(1.05rem, 4.6vw, 1.2rem); font-weight: 700; line-height: 1.35; }
+.gifts li + li { margin-top: 4px; }
 .form-sub { margin: 0 0 20px; color: var(--ink-2); font-size: 1rem; }
 
 .field { margin: 0 0 16px; padding: 0; border: 0; min-width: 0; }
@@ -457,17 +460,30 @@ fieldset[aria-invalid="true"] .option span { border-color: var(--error); }
 
 /* --------------------------------------------------------- Урок і курс */
 
+/* Сторінка сама тримає місце, коли вгорі зʼявляється подяка (app.js → keepInPlace) */
+body[data-view="gift"] { overflow-anchor: none; }
+
 .video { position: relative; overflow: hidden; border-radius: 14px; background: #0d2238; }
 .video::before { content: ''; display: block; padding-top: 56.25%; }
 .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .video-link { margin: 12px 0 0; text-align: center; font-weight: 600; }
 
-.course { padding: 20px 16px; border-radius: 18px; background: var(--lav); }
-.course-price { margin: 0 0 16px; font-weight: 600; text-wrap: balance; }
-.course .btn-line { margin-top: 16px; }
-.course-done { margin: 14px 0 0; padding: 14px 16px; border-radius: 14px; background: #fff; font-weight: 700; text-align: center; }
+.video-link + div { margin-top: 18px; }
+
+/* Блок курсу компактний, щоб на телефоні було видно, що нижче є ще урок */
+.course-card { padding-top: 18px; padding-bottom: 10px; }
+.course-card h2 { margin-bottom: 12px; }
+.course { padding: 14px; border-radius: 18px; background: var(--lav); }
+.course-price { margin: 0 0 10px; font-weight: 600; line-height: 1.35; text-wrap: balance; }
+.course .btn { min-height: 48px; padding: 10px 12px; }
+.course .btn-line { margin-top: 12px; }
+.course-card .btn-link { margin-top: 2px; font-size: .95rem; line-height: 1.35; }
+.course-done { margin: 12px 0 0; padding: 12px 16px; border-radius: 14px; background: #fff; font-weight: 700; text-align: center; }
+#lessonDetails .course-done { background: var(--lav); }
 .course-done:empty { display: none; }
-.others { display: grid; gap: 10px; margin-top: 8px; }
+.others { display: grid; gap: 10px; margin: 8px 0; }
+#lessonTitle { scroll-margin-top: 20px; }
+.lessons { display: grid; gap: 10px; }
 .other {
   width: 100%;
   padding: 14px 16px;
@@ -478,8 +494,12 @@ fieldset[aria-invalid="true"] .option span { border-color: var(--error); }
   font: inherit;
   font-weight: 700;
   text-align: left;
+  overflow-wrap: break-word;
   cursor: pointer;
 }
+.lesson { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; }
+.lesson-name { flex: 1; min-width: 0; }
+.lesson:disabled { cursor: progress; }
 .other:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 
 .channel, .closed-card { text-align: center; font-weight: 600; overflow-wrap: break-word; }
@@ -492,6 +512,7 @@ fieldset[aria-invalid="true"] .option span { border-color: var(--error); }
   :root { --nut: 158px; --air: 0px; --logo: 72px; --brt: -2px; --drop-1: 212px; --drop-2: 268px; --drop-3: 218px; }
   .brand { top: 18px; left: 28px; }
   .card { padding: 30px 32px; }
+  .course-card { padding-bottom: 18px; }
   .paper { padding: 32px 36px 36px; }
 }
 /* Низькі екрани: коротші нитки, щоб текст був видно без прокрутки */

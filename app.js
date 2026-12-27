@@ -420,7 +420,7 @@
     asked = (data.interested || []).slice();
     showCourse(data.course);
 
-    setView('gift', 'lessonTitle');
+    setView('gift', 'courseTitle');
   }
 
   var courses = []; // усі курси з таблиці
